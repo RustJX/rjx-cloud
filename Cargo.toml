@@ -1,0 +1,40 @@
+[package]
+name = "rjx-cloud"
+version = "0.1.0"
+edition = "2024"
+description = "Command-line client for signing in, deploying RustJX projects and managing releases on RJX Cloud."
+license = "MIT"
+repository = "https://github.com/RustJX/rjx-cloud"
+homepage = "https://cloud.rustjx.com"
+readme = "README.md"
+keywords = ["rustjx", "cloud", "cli", "deployment"]
+categories = ["command-line-utilities", "development-tools"]
+include = ["src/**/*.rs", "LICENSE", "README.md", "Cargo.toml", "Cargo.lock"]
+
+[[bin]]
+name = "rjx"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+clap = { version = "4.6", features = ["derive"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+libc = "0.2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt", "time"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = "symbols"
