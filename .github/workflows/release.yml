@@ -1,6 +1,12 @@
 name: RJX Cloud CLI
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing CLI version tag to build and release
+        required: true
+        type: string
   pull_request:
   push:
     branches: [main]
@@ -8,6 +14,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   build:
@@ -28,9 +37,14 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
     steps:
+      - name: Validate release tag
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       - name: Test the native CLI
         shell: bash
         run: |
@@ -41,12 +55,12 @@ jobs:
           sh tests/install.sh
           cargo build --locked --release
           target/release/rjx --help | grep -q 'RJX Cloud client'
-          if [[ "$GITHUB_REF_TYPE" = tag ]]; then
-            test "$(target/release/rjx --version)" = "rjx ${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" = tag || "$GITHUB_EVENT_NAME" = workflow_dispatch ]]; then
+            test "$(target/release/rjx --version)" = "rjx ${RELEASE_TAG#v}"
           fi
           cp target/release/rjx "rjx-$TARGET"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         with:
           name: rjx-${{ matrix.target }}
           path: rjx-${{ matrix.target }}
@@ -54,7 +68,7 @@ jobs:
           retention-days: 7
 
   release:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -74,8 +88,8 @@ jobs:
           done
           sha256sum rjx-* > SHA256SUMS
           test "$(wc -l < SHA256SUMS)" -eq 4
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "RJX Cloud CLI $GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "RJX Cloud CLI $RELEASE_TAG" \
             --notes 'Install the RJX Cloud CLI with cargo install rjx-cloud --locked or download the binary for your platform. Verify it against SHA256SUMS and install it as rjx. Deployments currently require pilot access.' \
             rjx-* SHA256SUMS
 
@@ -91,6 +105,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
       - run: cargo publish --locked
