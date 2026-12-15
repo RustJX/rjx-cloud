@@ -7,6 +7,10 @@ on:
         description: Existing CLI version tag to build and release
         required: true
         type: string
+      publish_crate:
+        description: Publish the tagged crate via Trusted Publishing after creating its GitHub release
+        type: boolean
+        default: false
   pull_request:
   push:
     branches: [main]
@@ -28,7 +32,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-15
+          - os: macos-26
             target: aarch64-apple-darwin
           - os: macos-15-intel
             target: x86_64-apple-darwin
@@ -95,7 +99,10 @@ jobs:
 
   crates:
     # The first publication establishes crate ownership for Trusted Publishing.
-    if: github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name != 'v0.1.0'
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name != 'v0.1.0') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+       inputs.publish_crate && inputs.tag != 'v0.1.0')
     needs: release
     runs-on: ubuntu-latest
     permissions:
