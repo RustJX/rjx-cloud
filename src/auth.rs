@@ -56,6 +56,48 @@ pub(super) fn valid(value: &str) -> bool {
 struct Identity {
     email: String,
     token: Option<String>,
+    #[serde(flatten)]
+    access: Option<Access>,
+}
+
+#[derive(Deserialize)]
+struct Access {
+    can_deploy: bool,
+    plan: String,
+    max_source_bytes: usize,
+}
+
+impl Access {
+    fn summary(&self) -> Result<String> {
+        let plan = match self.plan.as_str() {
+            "free" => "Free",
+            "pro" => "Pro",
+            _ => bail!("unknown RJX Cloud plan"),
+        };
+        ensure!(self.max_source_bytes > 0, "invalid source limit");
+        let permission = if self.can_deploy {
+            "enabled"
+        } else {
+            "disabled"
+        };
+        Ok(format!(
+            "{plan} · deploy {permission} · {} MiB source limit",
+            self.max_source_bytes / (1024 * 1024)
+        ))
+    }
+    fn check(&self, size: usize) -> Result<()> {
+        ensure!(
+            self.can_deploy,
+            "Deploy access is disabled. Share your GitHub username with the pilot operator at https://cloud.rustjx.com."
+        );
+        ensure!(
+            size <= self.max_source_bytes,
+            "Bundle is {size} bytes. {} allows {} bytes. Reduce the bundle or contact the operator.",
+            self.plan,
+            self.max_source_bytes
+        );
+        Ok(())
+    }
 }
 
 fn client(seconds: u64) -> ureq::Agent {
@@ -263,6 +305,10 @@ pub fn session(logout: bool) -> Result<()> {
         println!("Signed out of RJX Cloud");
     } else if let Some(identity) = api(&origin, "whoami", Some(&key), None)? {
         println!("{}", identity.email);
+        let access = identity
+            .access
+            .context("server did not report deployment limits")?;
+        println!("{}", access.summary()?);
     } else {
         store::clear(&origin)?;
         bail!("session expired or revoked, run rjx login");
@@ -273,6 +319,22 @@ pub fn session(logout: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deploy_requires_access_and_an_inclusive_account_limit() {
+        for (plan, limit) in [("free", 5 * 1024 * 1024), ("pro", 500 * 1024 * 1024)] {
+            let identity: Identity = serde_json::from_value(serde_json::json!({
+                "email": "owner@example.com", "can_deploy": true,
+                "plan": plan, "max_source_bytes": limit
+            }))
+            .unwrap();
+            let mut access = identity.access.unwrap();
+            assert!(access.check(limit).is_ok());
+            assert!(access.check(limit + 1).is_err());
+            access.can_deploy = false;
+            assert!(access.check(64).is_err());
+        }
+    }
+
     #[test]
     fn restrict_auth_origins() {
         for value in [

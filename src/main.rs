@@ -48,13 +48,16 @@ enum Action {
         #[arg(long)]
         previous: String,
     },
-    /// Compute the source bundle digest locally for operator approval.
+    /// Inspect the source bundle checksum locally without uploading.
     SourceDigest {
         #[arg(long, default_value = "rjx.json")]
         config: PathBuf,
     },
     /// Upload this source project to RJX Cloud.
     Deploy {
+        /// Check account access, project ownership and bundle size without uploading.
+        #[arg(long)]
+        check: bool,
         #[arg(long, default_value = "rjx.json")]
         config: PathBuf,
         #[arg(long)]
@@ -98,10 +101,13 @@ fn bundle(config: &Path) -> Result<(String, Vec<u8>, String)> {
     Ok((spec.project, data, digest))
 }
 
-fn deploy(config: &Path, previous: Option<&str>) -> Result<()> {
+fn deploy(config: &Path, previous: Option<&str>, check: bool) -> Result<()> {
     ensure!(previous.is_none_or(label), "invalid previous release");
     let (project, data, digest) = bundle(config)?;
-    let body = auth::upload(&project, &digest, previous, &data)?;
+    let body = auth::upload(&project, &digest, previous, &data, check)?;
+    if check {
+        return Ok(());
+    }
     let id = body["deployment"]
         .as_str()
         .context("missing deployment id")?;
@@ -137,7 +143,11 @@ async fn main() -> Result<()> {
             release,
             previous,
         } => auth::rollback(&project, &release, &previous),
-        Action::Deploy { config, previous } => deploy(&config, previous.as_deref()),
+        Action::Deploy {
+            config,
+            previous,
+            check,
+        } => deploy(&config, previous.as_deref(), check),
         Action::SourceDigest { config } => {
             println!("{}", bundle(&config)?.2);
             Ok(())

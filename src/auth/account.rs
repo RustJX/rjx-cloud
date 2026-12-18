@@ -62,8 +62,14 @@ pub fn projects(name: Option<String>) -> Result<()> {
     Ok(())
 }
 
-pub fn upload(project: &str, digest: &str, previous: Option<&str>, data: &[u8]) -> Result<Value> {
-    send(project, digest, previous, data, None)
+pub fn upload(
+    project: &str,
+    digest: &str,
+    previous: Option<&str>,
+    data: &[u8],
+    check_only: bool,
+) -> Result<Value> {
+    send(project, digest, previous, data, None, check_only)
 }
 
 fn send(
@@ -72,8 +78,36 @@ fn send(
     previous: Option<&str>,
     data: &[u8],
     target: Option<&str>,
+    check_only: bool,
 ) -> Result<Value> {
     let (origin, token) = credentials()?;
+    if target.is_none() {
+        let identity = super::api(&origin, "whoami", Some(&token), None)?
+            .context("session expired, run rjx login")?;
+        let access = identity
+            .access
+            .context("server did not report deployment limits")?;
+        eprintln!(
+            "{project} · {} · {:.2} MiB bundle",
+            access.summary()?,
+            data.len() as f64 / 1048576.0
+        );
+        access.check(data.len())?;
+        if check_only {
+            let response = client(15)
+                .get(format!("{origin}/api/cli/projects"))
+                .header("Authorization", format!("Bearer {token}"))
+                .call()?;
+            let projects: Vec<Project> =
+                serde_json::from_value(json(response, 200)?["projects"].take())?;
+            ensure!(
+                projects.iter().any(|row| row.slug == project),
+                "project is not owned by this account"
+            );
+            println!("Deploy checks passed for {project}. No files uploaded.");
+            return Ok(Value::Null);
+        }
+    }
     let mut grant = client(15)
         .post(format!("{origin}/api/cli/projects/{project}/authorize"))
         .header("Authorization", format!("Bearer {token}"))
@@ -93,20 +127,40 @@ fn send(
         .as_str()
         .filter(|s| valid(s))
         .context("invalid build grant")?;
-    let mut upload = client(435)
-        .post(format!("{origin}/api/deploy/projects/{project}/{action}"))
-        .header("Authorization", format!("Bearer {ticket}"))
-        .header("Content-Type", "application/octet-stream")
-        .header("X-RJX-SHA256", digest);
-    if let Some(id) = previous {
-        upload = upload.header("X-RJX-Previous", id);
+    // Each request stays under the proxy cap. The ticket covers the full
+    // bundle, including the previous release, digest and total byte count.
+    let split = data.len() > 5 * 1024 * 1024;
+    let chunk_size = if split { 4 * 1024 * 1024 } else { data.len() };
+    let agent = client(435);
+    let mut receipt = Value::Null;
+    for (index, chunk) in data.chunks(chunk_size).enumerate() {
+        let offset = index * chunk_size;
+        let end = offset + chunk.len();
+        let mut upload = agent
+            .post(format!("{origin}/api/deploy/projects/{project}/{action}"))
+            .header("Authorization", format!("Bearer {ticket}"))
+            .header("Content-Type", "application/octet-stream")
+            .header("X-RJX-SHA256", digest);
+        if let Some(id) = previous {
+            upload = upload.header("X-RJX-Previous", id);
+        }
+        if split {
+            upload = upload
+                .header("X-RJX-Size", data.len().to_string())
+                .header("X-RJX-Offset", offset.to_string());
+        }
+        let response = upload
+            .send(chunk)
+            .context("upload interrupted, check active route before retrying")?;
+        if end == data.len() {
+            receipt = json(response, 201)?;
+        } else {
+            ensure!(
+                json(response, 202)?["received"] == end,
+                "source part acknowledgement mismatch"
+            );
+        }
     }
-    let receipt = json(
-        upload
-            .send(data)
-            .context("upload interrupted, check active route before retrying")?,
-        201,
-    )?;
     ensure!(
         receipt["previous"] == serde_json::json!(previous),
         "previous deployment mismatch"
@@ -134,6 +188,7 @@ pub fn rollback(project: &str, target: &str, previous: &str) -> Result<()> {
         Some(previous),
         target.as_bytes(),
         Some(target),
+        false,
     )?;
     ensure!(
         body["host"] == format!("{project}.rjx.app")

@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-pub const MAX_SOURCE: usize = 16 * 1024 * 1024;
+pub const MAX_SOURCE: usize = 500 * 1024 * 1024;
 const MAX_FILES: usize = 1024;
 const TOP: &[&str] = &[
     "Cargo.toml",
@@ -125,7 +125,7 @@ pub fn pack(root: &Path, bin: &str) -> Result<Vec<u8>> {
         let len = st.len() as usize;
         ensure!(
             out.len() + 6 + name.len() + len <= MAX_SOURCE,
-            "source bundle exceeds 16 MiB"
+            "source bundle exceeds 500 MiB"
         );
         out.extend((name.len() as u16).to_be_bytes());
         out.extend(name.as_bytes());
